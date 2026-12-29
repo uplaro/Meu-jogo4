@@ -1,53 +1,47 @@
 extends Node3D
-var rtc_mp = null
 var peer_conn = null
+var canal = null
 var sou_host = false
 var meu_jogador = null
 var meus_candidatos = []
+var conectado = false
 var apertando = {"frente":false,"tras":false,"esquerda":false,"direita":false}
 
-func _ready():
-	multiplayer.peer_connected.connect(_conectou)
-	multiplayer.connected_to_server.connect(_conectou_cliente)
-
-func _criar_peer(meu_id, outro_id):
-	rtc_mp = WebRTCMultiplayerPeer.new()
-	if meu_id == 1:
-		rtc_mp.create_server()
-	else:
-		rtc_mp.create_client(meu_id)
+func _criar_peer():
 	peer_conn = WebRTCPeerConnection.new()
 	var erro_init = peer_conn.initialize({"iceServers":[{"urls":["stun:stun.l.google.com:19302"]},{"urls":["turn:openrelay.metered.ca:80"],"username":"openrelayproject","credential":"openrelayproject"}]})
 	peer_conn.session_description_created.connect(_sdp_criado)
 	peer_conn.ice_candidate_created.connect(_candidato_criado)
-	var erro_add = rtc_mp.add_peer(peer_conn, outro_id)
-	$CanvasLayer/Control/LabelIP.text = "init=" + str(erro_init) + " add=" + str(erro_add) + " classe=" + peer_conn.get_class()
-	multiplayer.multiplayer_peer = rtc_mp
+	peer_conn.data_channel_received.connect(_canal_recebido)
+	$CanvasLayer/Control/LabelIP.text = "init=" + str(erro_init) + " classe=" + peer_conn.get_class()
 
 func _on_ButtonCriar_pressed():
 	sou_host = true
 	meu_jogador = $HostPlayer
-	$HostPlayer.set_multiplayer_authority(1)
-	_criar_peer(1, 2)
+	_criar_peer()
+	canal = peer_conn.create_data_channel("jogo", {"ordered":false, "maxRetransmits":0})
 	var erro_offer = peer_conn.create_offer()
-	$CanvasLayer/Control/LabelStatus.text = "offer=" + str(erro_offer) + " estado=" + str(peer_conn.get_connection_state())
+	$CanvasLayer/Control/LabelStatus.text = "offer=" + str(erro_offer) + " canal=" + str(canal != null)
 
 func _on_ButtonEntrar_pressed():
 	var texto = $CanvasLayer/Control/LineEditIP.text.strip_edges()
+	if texto == "" or texto.begins_with("{\"type\":\"offer\""):
+		texto = DisplayServer.clipboard_get().strip_edges()
 	if texto == "":
-		$CanvasLayer/Control/LabelStatus.text = "Cole o codigo do amigo primeiro"
+		$CanvasLayer/Control/LabelStatus.text = "Copie o codigo do amigo primeiro"
 		return
 	sou_host = false
 	meu_jogador = $GuestPlayer
-	$GuestPlayer.set_multiplayer_authority(2)
-	_criar_peer(2, 1)
+	_criar_peer()
 	_aplicar_codigo(texto)
 	$CanvasLayer/Control/LabelStatus.text = "Gerando resposta... espera 4 seg"
 
 func _on_ButtonAceitar_pressed():
 	var texto = $CanvasLayer/Control/LineEditIP.text.strip_edges()
+	if texto == "" or texto.begins_with("{\"type\":\"offer\""):
+		texto = DisplayServer.clipboard_get().strip_edges()
 	if texto == "":
-		$CanvasLayer/Control/LabelStatus.text = "Cole a resposta do amigo"
+		$CanvasLayer/Control/LabelStatus.text = "Copie a resposta do amigo primeiro"
 		return
 	_aplicar_codigo(texto)
 	$CanvasLayer/Control/LabelStatus.text = "Conectando..."
@@ -66,22 +60,30 @@ func _sdp_criado(type, sdp):
 	await get_tree().create_timer(4.0).timeout
 	var pacote = {"type":type, "sdp":sdp, "candidates":meus_candidatos}
 	$CanvasLayer/Control/LineEditIP.text = JSON.stringify(pacote)
+	DisplayServer.clipboard_set(JSON.stringify(pacote))
 	$CanvasLayer/Control/LabelIP.text = "COPIA o texto da caixa e manda no WhatsApp"
-	$CanvasLayer/Control/LabelStatus.text = "Codigo pronto! Copia e manda"
+	$CanvasLayer/Control/LabelStatus.text = "Codigo COPIADO! Cola no WhatsApp"
 
 func _candidato_criado(media, index, name):
 	meus_candidatos.append({"media":media, "index":index, "name":name})
 
-func _conectou(id):
-	$CanvasLayer/Control/LabelStatus.text = "CONECTOU! Amigo entrou"
-func _conectou_cliente():
-	$CanvasLayer/Control/LabelStatus.text = "CONECTOU! Voce e o Guest"
+func _canal_recebido(c):
+	canal = c
 
-@rpc("any_peer", "unreliable")
-func _receber_posicao(pos):
-	var outro = $GuestPlayer if meu_jogador == $HostPlayer else $HostPlayer
-	if outro:
-		outro.global_position = outro.global_position.lerp(pos, 0.3)
+func _process(delta):
+	if peer_conn != null:
+		peer_conn.poll()
+	if canal != null:
+		canal.poll()
+		if canal.get_ready_state() == WebRTCDataChannel.STATE_OPEN and not conectado:
+			conectado = true
+			$CanvasLayer/Control/LabelStatus.text = "CONECTOU! Anda com os botoes"
+		while canal.get_available_packet_count() > 0:
+			var pacote = canal.get_packet()
+			var pos = bytes_to_var(pacote)
+			var outro = $GuestPlayer if meu_jogador == $HostPlayer else $HostPlayer
+			if outro and pos is Vector3:
+				outro.global_position = outro.global_position.lerp(pos, 0.3)
 
 func _physics_process(delta):
 	if meu_jogador == null:
@@ -93,8 +95,8 @@ func _physics_process(delta):
 	if apertando.direita: direcao.x += 1
 	meu_jogador.velocity = direcao.normalized() * 5.0
 	meu_jogador.move_and_slide()
-	if rtc_mp != null and multiplayer.get_peers().size() > 0:
-		rpc("_receber_posicao", meu_jogador.global_position)
+	if conectado and canal != null and canal.get_ready_state() == WebRTCDataChannel.STATE_OPEN:
+		canal.put_packet(var_to_bytes(meu_jogador.global_position))
 
 func _on_ButtonFrente_down(): apertando.frente = true
 func _on_ButtonFrente_up(): apertando.frente = false
