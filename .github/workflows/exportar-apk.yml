@@ -1,0 +1,32 @@
+name: Exportar APK
+on: [push, workflow_dispatch]
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    container: barichello/godot-ci:4.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Baixar plugin WebRTC
+        run: |
+          apt-get update && apt-get install -y curl unzip
+          URL=$(curl -s https://api.github.com/repos/godotengine/webrtc-native/releases/latest | grep browser_download_url | grep extension | grep -v 4.1 | head -1 | cut -d '"' -f 4)
+          echo "Plugin: $URL"
+          curl -L "$URL" -o /tmp/webrtc.zip
+          unzip -o /tmp/webrtc.zip -d .
+          find addons -type f
+      - name: Preparar templates
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates ~/.config/godot
+          cp -r /root/.local/share/godot/export_templates/* ~/.local/share/godot/export_templates/ || true
+          cp -r /root/.config/godot/* ~/.config/godot/ || true
+      - name: Exportar APK
+        run: |
+          mkdir -p build
+          godot --headless --export-debug "Android" build/MeuJogo.apk > /tmp/log.txt 2>&1 || true
+          tail -100 /tmp/log.txt
+          ls -lh build
+          test -f build/MeuJogo.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MeuJogo-APK
+          path: build/MeuJogo.apk
