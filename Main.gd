@@ -5,7 +5,22 @@ var sou_host = false
 var meu_jogador = null
 var meus_candidatos = []
 var conectado = false
+var codigo_pronto = ""
+var botao_copiar = null
 var apertando = {"frente":false,"tras":false,"esquerda":false,"direita":false}
+
+func _ready():
+	botao_copiar = Button.new()
+	botao_copiar.text = "COPIAR CODIGO"
+	botao_copiar.position = Vector2(20, 230)
+	botao_copiar.size = Vector2(420, 80)
+	botao_copiar.visible = false
+	botao_copiar.pressed.connect(_on_copiar_pressed)
+	$CanvasLayer/Control.add_child(botao_copiar)
+
+func _on_copiar_pressed():
+	DisplayServer.clipboard_set(codigo_pronto)
+	$CanvasLayer/Control/LabelStatus.text = "COPIADO! Cola no WhatsApp"
 
 func _criar_peer():
 	peer_conn = WebRTCPeerConnection.new()
@@ -19,7 +34,7 @@ func _on_ButtonCriar_pressed():
 	sou_host = true
 	meu_jogador = $HostPlayer
 	_criar_peer()
-	canal = peer_conn.create_data_channel("jogo", {"ordered":false, "maxRetransmits":0})
+	canal = peer_conn.create_data_channel("jogo")
 	var erro_offer = peer_conn.create_offer()
 	$CanvasLayer/Control/LabelStatus.text = "offer=" + str(erro_offer) + " canal=" + str(canal != null)
 
@@ -60,7 +75,9 @@ func _sdp_criado(type, sdp):
 	await get_tree().create_timer(4.0).timeout
 	var pacote = {"type":type, "sdp":sdp, "candidates":meus_candidatos}
 	$CanvasLayer/Control/LineEditIP.text = JSON.stringify(pacote)
-	DisplayServer.clipboard_set(JSON.stringify(pacote))
+	codigo_pronto = JSON.stringify(pacote)
+	DisplayServer.clipboard_set(codigo_pronto)
+	botao_copiar.visible = true
 	$CanvasLayer/Control/LabelIP.text = "COPIA o texto da caixa e manda no WhatsApp"
 	$CanvasLayer/Control/LabelStatus.text = "Codigo COPIADO! Cola no WhatsApp"
 
